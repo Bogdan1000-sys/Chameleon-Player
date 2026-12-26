@@ -1,21 +1,22 @@
-# Плеер
+# 🦎 Chameleon Player
 
-Вставляешь ссылку на YouTube, приложение играет трек. На устройстве хранятся только
-ссылки и метаданные (localStorage), аудио не сохраняется.
+**Каждый трек красит по-своему.** Интерфейс берёт цвет с обложки и меняется вместе с музыкой.
 
-## Запуск
+Вставьте ссылку на YouTube и слушайте. На устройстве хранятся только ссылки и метаданные (localStorage), аудио не сохраняется.
+
+**Открыть:** https://bogdan1000-sys.github.io/Flamich-Player/ (в Chrome можно установить как приложение).
+
+## Запуск локально
 
 ES-модули не работают через `file://`, нужен сервер.
 
-Только интерфейс и движок `youtube-iframe` (по умолчанию):
+Интерфейс и движок `youtube-iframe` (по умолчанию):
 
     python server.py          # http://localhost:8000
 
-(подойдёт и любой статический сервер: `npx serve -l 8000`, Live Server и т.д.)
+Подойдёт и любой статический сервер: `npx serve -l 8000`, Live Server и т. д.
 
-Фоновое воспроизведение (движок `audio-stream`): в `src/config.js` поставить
-`engine: 'audio-stream'` и запускать именно `python server.py` на устройстве,
-где установлены yt-dlp, yt-dlp-ejs и Node.js 22+:
+Фоновое воспроизведение (движок `audio-stream`): в `src/config.js` поставьте `engine: 'audio-stream'` и запустите `python server.py` на устройстве с yt-dlp, yt-dlp-ejs и Node.js 22+:
 
     pip install -U yt-dlp yt-dlp-ejs
     python server.py
@@ -25,10 +26,11 @@ ES-модули не работают через `file://`, нужен серв�
 ## Структура
 
     index.html
+    manifest.webmanifest
     server.py                      статика + /api/audio-url/{id} (yt-dlp)
     src/
       main.js                      сборка: DOM <-> плеер <-> хранилище
-      config.js                    выбор движка, ключ хранилища
+      config.js                    выбор движка, ключи хранилища
       styles.css                   тема, мини-плеер и полный плеер, список
       models/track.js              Track + createTrack()
       engines/
