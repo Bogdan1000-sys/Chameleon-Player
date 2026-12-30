@@ -105,6 +105,7 @@ export function importBackup(data, mode, { store, playlistStore, albumStore, aut
       for (const list of source) {
         const target = result.find((l) => l.id === list.id);
         target.trackIds = [...new Set([...target.trackIds, ...list.trackIds])];
+        if (!target.coverUrl && list.coverUrl) target.coverUrl = list.coverUrl; // fill a missing cover
       }
     }
     return { result, source };
