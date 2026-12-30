@@ -18,8 +18,9 @@ export class PlaylistStore {
     return playlist;
   }
 
-  rename(id, name) {
-    return this.#modify(id, (playlist) => { playlist.name = name; });
+  /** Merges a partial update (name, coverUrl) into a playlist. */
+  update(id, patch) {
+    return this.#modify(id, (playlist) => { Object.assign(playlist, patch); });
   }
 
   remove(id) {

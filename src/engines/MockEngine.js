@@ -8,7 +8,7 @@ export class MockEngine extends PlayerEngine {
   #position = 0;
   #duration = 0;
 
-  async load(track) {
+  async load(track, startAt = 0) {
     this.#stopTimer();
     this.#position = startAt;
     this.#duration = track.durationSec || 180; // unknown duration -> 3 min

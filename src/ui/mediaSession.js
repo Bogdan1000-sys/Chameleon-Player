@@ -20,7 +20,7 @@ export function setupMediaSession(player) {
     session.playbackState = player.isPlaying ? 'playing' : 'paused';
 
     const track = player.currentTrack;
-    const key = track ? `${track.id}|${track.title}|${track.artist}` : null; // the title can be renamed
+    const key = track ? `${track.id}|${track.title}|${track.artist}|${track.customCover}` : null;
     if (key === lastKey) return;
     lastKey = key;
 
@@ -28,7 +28,7 @@ export function setupMediaSession(player) {
       ? new MediaMetadata({
           title: track.title,
           artist: track.artist,
-          artwork: track.coverUrl ? [{ src: track.coverUrl }] : [],
+          artwork: [{ src: track.customCover || track.coverUrl }].filter((a) => a.src),
         })
       : null;
   });

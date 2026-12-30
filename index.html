@@ -55,22 +55,50 @@
     </section>
 
     <section class="library">
-      <form id="add-form" class="add-form">
-        <input id="url-input" class="search" type="url" placeholder="Ссылка на YouTube" aria-label="Ссылка на YouTube" required>
-        <button id="add-btn" type="submit">Добавить</button>
+      <div id="add-form" class="add-form">
+        <button id="add-open" class="add-open" type="button">+ Добавить треки</button>
         <button id="data-menu" type="button" aria-label="Экспорт и импорт">⋮</button>
-      </form>
+      </div>
       <p id="form-error" class="error" role="alert"></p>
       <div id="home" class="home"></div>
+
+      <div id="search-page" class="page" hidden>
+        <input id="search-input" class="search" type="search" placeholder="Что хотите послушать?" aria-label="Поиск" autocomplete="off">
+        <div id="search-chips" class="chips"></div>
+        <div class="page-scroll">
+          <div id="search-entities"></div>
+          <p id="search-empty" class="empty-hint"></p>
+          <ol id="search-tracks" class="playlist"></ol>
+        </div>
+      </div>
+
+      <div id="collection-page" class="page" hidden>
+        <div class="page-head">
+          <h2>Моя медиатека</h2>
+          <button id="create-entity" type="button" aria-label="Создать">+</button>
+        </div>
+        <div id="collection-chips" class="chips"></div>
+        <div id="collection-list" class="page-scroll"></div>
+      </div>
+
       <div id="view-header" class="view-header" hidden>
         <button id="back" type="button" aria-label="Назад">‹</button>
         <h2 id="view-title"></h2>
-        <select id="sort" aria-label="Сортировка"></select>
-        <button id="delete-playlist" type="button">Удалить</button>
+        <button id="view-menu" type="button" aria-label="Действия">⋮</button>
       </div>
+      <div id="sort-bar" class="sort-bar" hidden>
+        <select id="sort" aria-label="Тип сортировки"></select>
+        <select id="sort-direction" aria-label="Направление сортировки"></select>
+      </div>
+      <div id="view-albums" class="view-albums" hidden></div>
       <p id="empty-hint" class="empty-hint" hidden></p>
       <ol id="track-list" class="playlist" hidden></ol>
     </section>
+    <nav id="tabs" class="tabs">
+      <button type="button" data-tab="home"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg>Главная</button>
+      <button type="button" data-tab="search"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM15 15l6 6"/></svg>Поиск</button>
+      <button type="button" data-tab="library"><svg viewBox="0 0 24 24"><path d="M4 3v18M10 3v18M15 4l5 16"/></svg>Медиатека</button>
+    </nav>
   </main>
 
   <input id="import-file" type="file" accept=".json,application/json" hidden>

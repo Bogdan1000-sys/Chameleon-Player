@@ -89,12 +89,16 @@ export function createNowPlaying(player) {
         return;
       }
 
-      const key = `${track.id}|${track.title}|${track.artist}`; // the title can be renamed
+      const key = `${track.id}|${track.title}|${track.artist}|${track.customCover}`;
       if (key !== shownTrackId) {
         shownTrackId = key;
         el.title.textContent = track.title;
         el.artist.textContent = track.artist;
-        if (track.coverUrl) setCover(track.coverUrl);
+        
+        // YouTube thumbnails are zoomed to hide black bars, a custom picture is not
+        el.cover.classList.toggle('custom', Boolean(track.customCover));
+        const cover = track.customCover || track.coverUrl;
+        if (cover) setCover(cover);
       }
 
       el.error.textContent = player.error ?? '';

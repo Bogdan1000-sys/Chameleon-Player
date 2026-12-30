@@ -5,6 +5,8 @@ export const config = {
   // 'mock':           fake timer for UI debugging
   engine: 'youtube-iframe',
   storageKey: 'player.library.v1',
+  albumsKey: 'player.albums.v1',
+  authorsKey: 'player.authors.v1',
   playlistsKey: 'player.playlists.v1',
   sortKey: 'player.sort.v1',
   resumeKey: 'player.resume.v1',

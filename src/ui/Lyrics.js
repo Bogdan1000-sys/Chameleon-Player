@@ -1,6 +1,7 @@
 import { findLyrics, getCachedLyrics, lyricsKey } from '../services/lyrics.js';
 
 const NOT_FOUND = 'Не удалось найти текст, попробуйте переименовать трек или изменить исполнителя';
+const OFFSET_STEP = 0.5; // seconds
 const MANUAL_SCROLL_PAUSE = 4000; // ms without auto-scroll after the user touches the text
 
 // SVG instead of text symbols: phones draw "▶" as an emoji
@@ -8,7 +9,7 @@ const PLAY_ICON = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
 const PAUSE_ICON = '<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
 
 /** Lyrics block of the full player. Timed lyrics follow the track, a tap on a line seeks. */
-export function createLyrics(container, player) {
+export function createLyrics(container, player, { onOffset }) {
   let shownKey = null;
   let lines = []; // [{ time, el }], only for timed lyrics
   let active = -1;
@@ -16,6 +17,30 @@ export function createLyrics(container, player) {
   let touchedAt = 0;
 
   let playButton = null; // visible only in full screen
+
+  // Offset of the timed lyrics for this video: positive means the text comes later
+  let picking = false; // waiting for a tap on the line that is sounding now
+  let offsetLabel = null;
+  let pickButton = null;
+  const offset = () => player.currentTrack?.lyricsOffset ?? 0;
+
+  function showOffset() {
+    const value = offset();
+    offsetLabel.textContent = `${value > 0 ? '+' : ''}${value.toFixed(1)} с`;
+    pickButton.textContent = picking ? 'Нажмите строку' : 'По строке';
+    pickButton.classList.toggle('is-active', picking);
+  }
+
+  function setOffset(value) {
+    const track = player.currentTrack;
+    track.lyricsOffset = Math.round(value * 10) / 10;
+    onOffset(track.id, track.lyricsOffset);
+    showOffset();
+    lines[active]?.el.classList.remove('active');
+    active = -1;
+    touchedAt = 0;
+    highlight();
+  }
 
   const isFull = () => container.classList.contains('full');
 
@@ -99,16 +124,42 @@ export function createLyrics(container, player) {
         lines.push({ time, el });
         el.addEventListener('click', () => {
           touchedAt = 0;
-          player.seek(time);
+          if (!picking) return player.seek(Math.max(0, time + offset()));
+          picking = false;
+          setOffset(player.position - time);
         });
       }
       box.append(el);
     }
-    container.replaceChildren(buildBar(), box, buildPlayButton());
+    picking = false;
+    container.replaceChildren(buildBar(Boolean(synced)), box, buildPlayButton());
     highlight();
   }
 
-  function buildBar() {
+  function buildOffsetControls() {
+    const group = document.createElement('div');
+    group.className = 'lyrics-offset';
+    const add = (label, hint, onClick) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.setAttribute('aria-label', hint);
+      button.addEventListener('click', onClick);
+      group.append(button);
+      return button;
+    };
+    add('−', 'Текст раньше', () => setOffset(offset() - OFFSET_STEP));
+    offsetLabel = add('', 'Сбросить сдвиг', () => setOffset(0));
+    add('+', 'Текст позже', () => setOffset(offset() + OFFSET_STEP));
+    pickButton = add('', 'Синхронизировать по строке', () => {
+      picking = !picking;
+      showOffset();
+    });
+    showOffset();
+    return group;
+  }
+
+  function buildBar(isTimed) {
     const bar = document.createElement('div');
     bar.className = 'lyrics-bar';
     const name = document.createElement('span');
@@ -122,6 +173,7 @@ export function createLyrics(container, player) {
       applyFull(true);
     });
     bar.append(name, toggle);
+    if (isTimed) name.after(buildOffsetControls());
     return bar;
   }
 
@@ -136,7 +188,7 @@ export function createLyrics(container, player) {
   }
 
   function highlight() {
-    const index = lines.findLastIndex((line) => line.time <= player.position + 0.2);
+    const index = lines.findLastIndex((line) => line.time + offset() <= player.position + 0.2);
     if (index === active) return;
     lines[active]?.el.classList.remove('active');
     active = index;

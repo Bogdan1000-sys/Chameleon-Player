@@ -1,118 +1,109 @@
-/**
- * Bottom sheet with track actions: add to / remove from a playlist, delete.
- * It only builds the UI; every real action is delegated to `actions`.
- */
+import { openSheet, closeSheet, title, action, divider } from './sheet.js';
+
+/** Bottom sheet with track actions. It only builds the UI; real work is delegated to `actions`. */
 export function createTrackMenu(actions) {
-  const backdrop = document.getElementById('sheet');
-  const body = document.getElementById('sheet-body');
-  let context = null; // { track, playlistId } while the sheet is open
+  /** source: the list being viewed: { type: 'all' | 'playlist' | 'album' | 'author' | 'search', id } */
+  function open(track, source) {
+    const main = () => {
+      const added = new Date(track.addedAt).toLocaleString('ru', { dateStyle: 'medium', timeStyle: 'short' });
+      const items = [
+        title(track.title),
+        title(`Добавлен: ${added}`),
+        action('Переименовать', () => {
+          const name = prompt('Название трека', track.title)?.trim();
+          closeSheet();
+          if (name) actions.renameTrack(track.id, name);
+        }),
+        divider(),
+        action('Добавить в плейлист…', playlistPicker),
+        action(track.albumId ? `Альбом: ${track.albumName}` : 'Добавить в альбом…', albumPicker),
+        divider(),
+      ];
 
-  backdrop.addEventListener('click', (event) => {
-    if (event.target === backdrop) close(); // tap outside the sheet
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') close();
-  });
+      // For album tracks the author and the cover come from the album
+      if (!track.albumId) {
+        items.push(
+          action('Изменить автора', authorPicker),
+          action('Изменить исполнителя', () => {
+            const artist = prompt('Исполнитель', track.artist)?.trim();
+            closeSheet();
+            if (artist) actions.editArtist(track.id, artist);
+          }),
+          action('Изменить обложку', () => {
+            const input = prompt('Ссылка на картинку (пусто: обложка видео)', track.customCover ?? '');
+            closeSheet();
+            if (input === null) return; // cancelled
+            const url = input.trim();
+            actions.editCover(track.id, url === '""' ? '' : url);
+          }),
+        );
+      }
 
-  /** playlistId: the playlist being viewed, or null when the track is opened from "All tracks". */
-  function open(track, playlistId = null) {
-    context = { track, playlistId };
-    renderMain();
-    backdrop.hidden = false;
-  }
+      if (source.type === 'playlist') {
+        items.push(action('Убрать из этого плейлиста', () => {
+          closeSheet();
+          actions.removeFromPlaylist(source.id, track.id);
+        }));
+      }
 
-  function close() {
-    backdrop.hidden = true;
-    context = null;
-  }
+      items.push(action('Удалить из библиотеки', () => {
+        closeSheet();
+        actions.deleteTrack(track.id);
+      }, 'danger'));
+      openSheet(...items);
+    };
 
-  function renderMain() {
-    const { track, playlistId } = context;
-    const added = new Date(track.addedAt).toLocaleString('ru', { dateStyle: 'medium', timeStyle: 'short' });
-    const items = [title(track.title), title(`Добавлен: ${added}`), action('Добавить в плейлист…', renderPicker)];
-
-    items.push(action('Переименовать', () => {
-      const name = prompt('Название трека', track.title)?.trim();
-      if (name) actions.renameTrack(track.id, name);
-      close();
-    }));
-
-    items.push(action('Изменить исполнителя', () => {
-      const artist = prompt('Исполнитель', track.artist)?.trim();
-      if (artist) actions.editArtist(track.id, artist);
-      close();
-    }));
-
-    if (playlistId) {
-      items.push(action('Убрать из этого плейлиста', () => {
-        actions.removeFromPlaylist(playlistId, track.id);
-        close();
-      }));
+    /** A list with check marks; tapping a row toggles it. */
+    function picker(heading, items, isOn, onToggle, createLabel, onCreate) {
+      const rows = items.map((item) => action(
+        `${isOn(item) ? '✓ ' : ''}${item.name}`,
+        () => onToggle(item, isOn(item)),
+        isOn(item) ? 'is-on' : '',
+      ));
+      openSheet(title(heading), ...rows, action(createLabel, onCreate), action('‹ Назад', main));
     }
 
-    items.push(action('Удалить из библиотеки', () => {
-      actions.deleteTrack(track.id);
-      close();
-    }, 'danger'));
-
-    body.replaceChildren(...items);
-  }
-
-  /** Playlist picker: tapping a row toggles membership of the track. */
-  function renderPicker() {
-    const { track } = context;
-    const rows = actions.getPlaylists().map((playlist) => {
-      const isOn = playlist.trackIds.includes(track.id);
-      const row = action(`${isOn ? '✓ ' : ''}${playlist.name}`, () => {
+    function playlistPicker() {
+      picker('Добавить в плейлист', actions.getPlaylists(), (p) => p.trackIds.includes(track.id), (playlist) => {
         actions.togglePlaylist(playlist.id, track.id);
-        renderPicker(); // refresh the checkmarks
-      });
-      row.classList.toggle('is-on', isOn);
-      return row;
-    });
-
-    body.replaceChildren(
-      title('Добавить в плейлист'),
-      ...rows,
-      action('+ Новый плейлист', () => {
+        playlistPicker(); // refresh the check marks
+      }, '+ Новый плейлист', () => {
+        closeSheet();
         actions.createPlaylistWith(track.id);
-        close();
-      }),
-      action('‹ Назад', renderMain),
-    );
+      });
+    }
+
+    function albumPicker() {
+      picker('Альбом', actions.getAlbums(), (a) => a.id === track.albumId, (album, isOn) => {
+        closeSheet();
+        actions.setAlbum(track.id, isOn ? null : album.id);
+      }, '+ Новый альбом', () => actions.createAlbumWith(track.id));
+    }
+
+    function authorPicker() {
+      picker('Автор', actions.getAuthors(), (a) => a.id === track.authorId, (author, isOn) => {
+        closeSheet();
+        actions.setAuthor(track.id, isOn ? null : author.id);
+      }, '+ Новый автор', () => actions.createAuthorWith(track.id));
+    }
+
+    main();
   }
 
   /** Same sheet, used for export and import. */
   function openData() {
-    body.replaceChildren(
+    openSheet(
       title('Данные'),
       action('Экспорт в файл', () => {
+        closeSheet();
         actions.exportData();
-        close();
       }),
       action('Импорт из файла', () => {
+        closeSheet();
         actions.importData();
-        close();
       }),
     );
-    backdrop.hidden = false;
   }
 
-  return { open, openData, close };
-}
-
-function title(text) {
-  const el = document.createElement('p');
-  el.className = 'sheet-title';
-  el.textContent = text;
-  return el;
-}
-
-function action(label, onClick, extraClass = '') {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = extraClass;
-  button.textContent = label;
-  button.addEventListener('click', onClick);
-  return button;
+  return { open, openData };
 }

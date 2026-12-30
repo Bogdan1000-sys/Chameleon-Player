@@ -1,15 +1,17 @@
 import { config } from '../config.js';
-import { SORT_MODES } from '../models/sort.js';
+import { formatSort, parseSort } from '../models/sort.js';
 
 const APP_ID = 'flamich-player';
 
 /** Saves the library and playlists to a JSON file. */
-export function exportBackup(store, playlistStore) {
+export function exportBackup({ store, playlistStore, albumStore, authorStore }) {
   const data = {
     app: APP_ID,
     version: 1,
     tracks: store.getAll(), // array order is the manual order
     playlists: playlistStore.getAll(),
+    albums: albumStore.getAll(),
+    authors: authorStore.getAll(),
     sort: JSON.parse(localStorage.getItem(config.sortKey) ?? '{}'),
   };
   const link = document.createElement('a');
@@ -19,8 +21,14 @@ export function exportBackup(store, playlistStore) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-/** Merges a backup into the current data: nothing is removed, the order is taken from the file. */
-export async function importBackup(file, store, playlistStore) {
+export const IMPORT_MODES = {
+  add: 'Добавить (только новое)',
+  update: 'Обновить (новое и замена совпадающих)',
+  replace: 'Переписать (стереть всё текущее)',
+};
+
+/** Reads and validates a backup file; nothing is changed yet. */
+export async function readBackup(file) {
   let data;
   try {
     data = JSON.parse(await file.text());
@@ -30,42 +38,101 @@ export async function importBackup(file, store, playlistStore) {
   if (data?.app !== APP_ID || !Array.isArray(data.tracks) || !Array.isArray(data.playlists)) {
     throw new Error('Это не файл резервной копии плеера');
   }
+  return data;
+}
 
-  const tracks = store.getAll();
-  const idMap = new Map(); // id in the file -> id in the library
-  let added = 0;
-  for (const track of data.tracks) {
-    if (typeof track?.id !== 'string' || typeof track.title !== 'string') continue;
-    // The same video added separately on another device counts as the same track
-    const existing = tracks.find((t) => t.id === track.id || (track.youtubeId && t.youtubeId === track.youtubeId));
-    if (!existing) {
-      tracks.push(track);
-      added++;
+const hasId = (item, field) => typeof item?.id === 'string' && typeof item[field] === 'string';
+const asList = (value) => (Array.isArray(value) ? value : []);
+
+/**
+ * Merges lists of objects. New items are appended, matching ones are overwritten only with `overwrite`.
+ * Returns the list and a map "id in the file -> id in the result".
+ */
+function merge(current, incoming, overwrite, isSame = (a, b) => a.id === b.id) {
+  const items = [...current];
+  const ids = new Map();
+  for (const source of incoming) {
+    const index = items.findIndex((item) => isSame(item, source));
+    if (index < 0) items.push(source);
+    else if (overwrite) items[index] = { ...items[index], ...source, id: items[index].id };
+    ids.set(source.id, index < 0 ? source.id : items[index].id);
+  }
+  return { items, ids };
+}
+
+/** Puts `ids` first in the given order, the rest keep their places after them. */
+function reorder(items, ids) {
+  const rank = new Map(ids.map((id, i) => [id, i]));
+  const rankOf = (item) => rank.get(item.id) ?? Number.MAX_SAFE_INTEGER;
+  return items.sort((a, b) => rankOf(a) - rankOf(b));
+}
+
+/** mode: one of IMPORT_MODES. Returns the number of new tracks. */
+export function importBackup(data, mode, { store, playlistStore, albumStore, authorStore }) {
+  const isReplace = mode === 'replace';
+  const overwrite = mode === 'update';
+  const current = (source) => (isReplace ? [] : source.getAll());
+
+  const oldTracks = current(store);
+  // The same video added separately on another device counts as the same track
+  const tracks = merge(
+    oldTracks,
+    data.tracks.filter((t) => hasId(t, 'title')),
+    overwrite,
+    (a, b) => a.id === b.id || Boolean(b.youtubeId && a.youtubeId === b.youtubeId),
+  );
+  const authors = merge(
+    current(authorStore),
+    asList(data.authors).filter((a) => hasId(a, 'name')),
+    overwrite,
+    (a, b) => a.id === b.id || a.name.toLowerCase() === b.name.toLowerCase(),
+  );
+  const authorId = (id) => authors.ids.get(id) ?? id;
+  const added = tracks.items.length - oldTracks.length;
+
+  // Lists (playlists and albums): translate track ids, then merge
+  const mapList = (list) => ({
+    ...list,
+    trackIds: asList(list.trackIds).map((id) => tracks.ids.get(id)).filter(Boolean),
+    ...(list.authorId && { authorId: authorId(list.authorId) }),
+  });
+  const mergeLists = (store_, incoming) => {
+    const old = current(store_);
+    const source = incoming.filter((l) => hasId(l, 'name')).map(mapList);
+    const result = merge(old, source, overwrite).items;
+    if (mode === 'add') {
+      // Existing lists only get the new tracks appended
+      for (const list of source) {
+        const target = result.find((l) => l.id === list.id);
+        target.trackIds = [...new Set([...target.trackIds, ...list.trackIds])];
+      }
     }
-    idMap.set(track.id, existing?.id ?? track.id);
+    return { result, source };
+  };
+
+  const playlists = mergeLists(playlistStore, data.playlists).result;
+  const albums = mergeLists(albumStore, asList(data.albums));
+  // A track belongs to one album: in "update" the file wins, in "add" the current album does
+  const owner = new Map();
+  const first = overwrite ? albums.source : current(albumStore);
+  for (const album of [...first, ...albums.result]) {
+    for (const id of album.trackIds) if (!owner.has(id)) owner.set(id, album.id);
+  }
+  for (const album of albums.result) {
+    album.trackIds = [...new Set(album.trackIds)].filter((id) => owner.get(id) === album.id);
   }
 
-  const playlists = playlistStore.getAll();
-  for (const source of data.playlists) {
-    if (typeof source?.id !== 'string' || typeof source.name !== 'string' || !Array.isArray(source.trackIds)) continue;
-    let target = playlists.find((p) => p.id === source.id);
-    if (!target) playlists.push((target = { id: source.id, name: source.name, trackIds: [] }));
-    const ids = source.trackIds.map((id) => idMap.get(id)).filter(Boolean);
-    target.trackIds = [...new Set([...ids, ...target.trackIds])]; // file order first
-  }
+  const fileOrder = data.tracks.map((t) => tracks.ids.get(t?.id)).filter(Boolean);
+  const libraryTracks = tracks.items.map((t) => (t.authorId ? { ...t, authorId: authorId(t.authorId) } : t));
+  store.replaceAll(mode === 'add' ? libraryTracks : reorder(libraryTracks, fileOrder));
+  playlistStore.replaceAll(playlists);
+  albumStore.replaceAll(albums.result);
+  authorStore.replaceAll(authors.items);
 
-  // Manual order of "All tracks": as in the file, tracks missing there go last
-  const rank = new Map([...idMap.values()].map((id, i) => [id, i]));
-  const rankOf = (track) => rank.get(track.id) ?? Number.MAX_SAFE_INTEGER;
-  tracks.sort((a, b) => rankOf(a) - rankOf(b));
-
-  const sort = JSON.parse(localStorage.getItem(config.sortKey) ?? '{}');
-  for (const [viewId, mode] of Object.entries(data.sort ?? {})) {
-    if (Object.hasOwn(SORT_MODES, mode)) sort[viewId] = mode;
+  const sort = isReplace ? {} : JSON.parse(localStorage.getItem(config.sortKey) ?? '{}');
+  for (const [viewId, value] of Object.entries(data.sort ?? {})) {
+    if (mode !== 'add' || !(viewId in sort)) sort[viewId] = formatSort(parseSort(value));
   }
   localStorage.setItem(config.sortKey, JSON.stringify(sort));
-
-  store.replaceAll(tracks);
-  playlistStore.replaceAll(playlists);
   return added;
 }

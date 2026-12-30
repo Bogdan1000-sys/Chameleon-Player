@@ -29,6 +29,7 @@ export function createTrackList(listEl, { onPlay, onMenu, onReorder }) {
 
 /** Small 16:9 thumbnail (no black bars, unlike hqdefault). */
 function thumbUrl(track) {
+  if (track.customCover) return track.customCover;
   return track.youtubeId
     ? `https://i.ytimg.com/vi/${track.youtubeId}/mqdefault.jpg`
     : track.coverUrl;
@@ -81,6 +82,11 @@ function buildItem(track, index, isCurrent, isDraggable) {
     handle.setAttribute('aria-hidden', 'true');
     handle.textContent = '≡';
     li.prepend(handle);
+  } else {
+    const number = document.createElement('span');
+    number.className = 'number';
+    number.textContent = index + 1;
+    li.prepend(number);
   }
   
   return li;
