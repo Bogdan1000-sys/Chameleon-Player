@@ -636,3 +636,13 @@ body, .artist, .time { transition: background-color .5s, color .5s; }
 .sheet-body .sheet-form button:disabled { opacity: .5; }
 .add-check { display: flex; align-items: center; gap: 6px; padding: 4px; }
 .add-check[hidden] { display: none; }
+
+/* ========== Selecting tracks ========== */
+.sort-bar button { flex: none; padding: 8px 10px; border-radius: 6px; background: var(--surface); font-size: .85rem; }
+.select-bar { display: flex; flex: none; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: .85rem; }
+.select-bar[hidden] { display: none; }
+.select-bar span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
+.select-bar button { padding: 8px 10px; border-radius: 6px; background: var(--surface); }
+.select-bar button:disabled { opacity: .4; }
+.playlist .check { width: 22px; min-width: 22px; height: 22px; align-self: center; margin: 0 5px; border: 2px solid var(--muted); border-radius: 50%; }
+.playlist li.is-selected .check { border-color: var(--accent); background: var(--accent); color: var(--bg); }

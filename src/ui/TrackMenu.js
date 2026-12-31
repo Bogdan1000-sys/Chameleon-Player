@@ -46,6 +46,13 @@ export function createTrackMenu(actions) {
         }));
       }
 
+      if (source.type !== 'search') {
+        items.push(action('Выбрать несколько', () => {
+          closeSheet();
+          actions.select(track.id);
+        }));
+      }
+
       items.push(action('Удалить из библиотеки', () => {
         closeSheet();
         actions.deleteTrack(track.id);

@@ -123,7 +123,7 @@ export function createAddPanel({ openButton, store, playlistStore, getTargets, a
         const lines = [`Добавлено новых: ${result.added}`];
         if (result.existing) lines.push(`Уже были в библиотеке: ${result.existing}`);
         if (result.failed.length) lines.push(`Не удалось: ${result.failed.length} (ссылки остались в поле)`);
-        alert(lines.join('\n'));
+        // alert(lines.join('\n'));
       } catch (err) {
         alert(err.message);
       } finally {
@@ -135,11 +135,19 @@ export function createAddPanel({ openButton, store, playlistStore, getTargets, a
     }, 'primary');
     submit.disabled = isBusy;
 
+    // Ctrl+Enter (Cmd+Enter on Mac) submits without reaching for the mouse
+    text.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      submit.click();
+    });
+
     const form = document.createElement('div');
     form.className = 'sheet-form';
     form.append(text, info, paste, wholeLabel, target, submit);
     openSheet(title('Добавить треки'), form);
     update();
+    text.focus(); // ready to paste right away
   }
 
   return { open };

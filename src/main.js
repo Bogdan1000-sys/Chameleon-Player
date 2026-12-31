@@ -10,7 +10,7 @@ import { openSheet, closeSheet, openForm, title as sheetTitle, action } from './
 import { entityRow, renderChips } from './ui/rows.js';
 import { formatTrackCount } from './ui/format.js';
 import { SORT_TYPES, SORT_DIRECTIONS, parseSort, formatSort, sortTracks } from './models/sort.js';
-import { exportBackup, readBackup, importBackup, IMPORT_MODES } from './storage/backup.js';
+import { exportBackup, exportEntity, readBackup, importBackup, IMPORT_MODES } from './storage/backup.js';
 import { Player } from './state/Player.js';
 import { createHome } from './ui/Home.js';
 import { createTrackList } from './ui/TrackList.js';
@@ -34,6 +34,7 @@ let viewId = history.state?.view ?? null; // 'all', a playlist id, 'album:<id>' 
 let playingViewId = 'all'; // the list the player queue was taken from; also 'found:<query>'
 let searchFilter = 'all';
 let collectionFilter = 'authors';
+let selected = null; // Set of track ids while selecting, otherwise null
 
 // --- DOM references ---
 const $ = (id) => document.getElementById(id);
@@ -167,16 +168,25 @@ function openViewMenu(view) {
     if (type === 'author') return authorForm(entity);
     playlistForm(entity);
   };
+  const exportIt = () => {
+    closeSheet();
+    exportEntity(stores, catalog.tracks(), type, id);
+  };
   const remove = () => {
     closeSheet();
-    if (!confirm(`Удалить «${entity.name}»? Треки останутся в библиотеке.`)) return;
+    // if (!confirm(`Удалить «${entity.name}»? Треки останутся в библиотеке.`)) return;
     if (type === 'album') albumStore.remove(id);
     else if (type === 'author') catalog.removeAuthor(id);
     else playlistStore.remove(id);
     sync();
     if (view === viewId) history.back(); // the deleted list was open
   };
-  openSheet(sheetTitle(entity.name), action('Изменить', edit), action('Удалить', remove, 'danger'));
+  openSheet(
+    sheetTitle(entity.name),
+    action('Изменить', edit),
+    action('Экспортировать', exportIt),
+    action('Удалить', remove, 'danger')
+  );
 }
 
 // --- UI components ---
@@ -188,6 +198,10 @@ const home = createHome($('home'), {
 
 const menu = createTrackMenu({
   getPlaylists: () => playlistStore.getAll(),
+  select(trackId) {
+    selected = new Set([trackId]);
+    renderAll();
+  },
   getAlbums: () => albumStore.getAll(),
   getAuthors: () => authorStore.getAll(),
   setAlbum(trackId, albumId) {
@@ -243,6 +257,10 @@ const menu = createTrackMenu({
 });
 
 const trackList = createTrackList($('track-list'), {
+  onToggle: (trackId) => {
+    if (!selected.delete(trackId)) selected.add(trackId);
+    renderAll();
+  },
   onPlay: (index) => {
     playingViewId = viewId;
     player.playFrom(tracksOf(viewId), index);
@@ -273,6 +291,76 @@ const foundList = createTrackList($('search-tracks'), {
 });
 let shownFound = []; // tracks currently listed on the search page
 
+// --- Selecting several tracks ---
+/** Selected ids in the order they are shown. */
+const selectedIds = () => tracksOf(viewId).map((t) => t.id).filter((id) => selected.has(id));
+
+function finishSelection() {
+  selected = null;
+  sync();
+}
+
+function addSelected() {
+  const ids = selectedIds();
+  const addTo = (view) => {
+    closeSheet();
+    addToView(view, ids);
+    finishSelection();
+  };
+  const rows = [
+    ...playlistStore.getAll().map((p) => action(`Плейлист: ${p.name}`, () => addTo(p.id))),
+    ...albumStore.getAll().map((a) => action(`Альбом: ${a.name}`, () => addTo(`album:${a.id}`))),
+    ...authorStore.getAll().map((a) => action(`Автор: ${a.name}`, () => addTo(`author:${a.id}`))),
+  ];
+  openSheet(
+    sheetTitle(`Добавить треки: ${ids.length}`),
+    ...rows,
+    action('+ Новый плейлист', () => {
+      const playlist = askNewPlaylist();
+      if (playlist) addTo(playlist.id);
+    }),
+    action('+ Новый альбом', () => albumForm(null, (id) => addTo(`album:${id}`))),
+    action('+ Новый автор', () => authorForm(null, (id) => addTo(`author:${id}`))),
+  );
+}
+
+function deleteSelected() {
+  const ids = selectedIds();
+  const { type, id } = parseView(viewId);
+  const items = [sheetTitle(`Выбрано треков: ${ids.length}`)];
+  if (type === 'playlist') {
+    items.push(action('Убрать из этого плейлиста', () => {
+      closeSheet();
+      ids.forEach((trackId) => playlistStore.removeTrack(id, trackId));
+      finishSelection();
+    }));
+  }
+  items.push(action('Удалить из библиотеки', () => {
+    closeSheet();
+    store.replaceAll(store.getAll().filter((t) => !ids.includes(t.id)));
+    ids.forEach((trackId) => playlistStore.removeTrackEverywhere(trackId));
+    catalog.moveToAlbum(ids, null);
+    finishSelection();
+  }, 'danger'));
+  openSheet(...items);
+}
+
+$('select-start').addEventListener('click', () => {
+  selected = new Set();
+  renderAll();
+});
+$('select-cancel').addEventListener('click', () => {
+  selected = null;
+  renderAll();
+});
+$('select-all').addEventListener('click', () => {
+  const ids = tracksOf(viewId).map((t) => t.id);
+  selected = new Set(selected.size === ids.length ? [] : ids); // a second tap clears
+  renderAll();
+});
+$('select-add').addEventListener('click', addSelected);
+$('select-delete').addEventListener('click', deleteSelected);
+
 // --- Export and import ---
 const importInput = $('import-file');
 $('data-menu').addEventListener('click', () => menu.openData());
@@ -283,9 +371,11 @@ importInput.addEventListener('change', async () => {
   errorEl.textContent = '';
   try {
     const data = await readBackup(file);
+    // A single playlist / album / author file must not wipe the whole library
+    const modes = Object.entries(IMPORT_MODES).filter(([mode]) => !(data.isPartial && mode === 'replace'));
     openSheet(
       sheetTitle('Как импортировать?'),
-      ...Object.entries(IMPORT_MODES).map(([mode, label]) =>
+      ...modes.map(([mode, label]) =>
         action(label, () => runImport(data, mode), mode === 'replace' ? 'danger' : '')),
     );
   } catch (err) {
@@ -301,7 +391,7 @@ function runImport(data, mode) {
   for (const key of Object.keys(sortModes)) delete sortModes[key];
   Object.assign(sortModes, JSON.parse(localStorage.getItem(config.sortKey) ?? '{}'));
   sync();
-  alert(`Импорт завершён. Новых треков: ${added}`);
+  alert(`Импорт завершён.`); //  Новых треков: ${added}
 }
 
 // --- Sorting: type and direction ---
@@ -387,7 +477,8 @@ function renderAll() {
   $('search-page').hidden = !(isRoot && tab === 'search');
   $('collection-page').hidden = !(isRoot && tab === 'library');
   $('view-header').hidden = isRoot;
-  $('sort-bar').hidden = isRoot;
+  $('sort-bar').hidden = isRoot || Boolean(selected);
+  $('select-bar').hidden = isRoot || !selected;
   $('track-list').hidden = isRoot;
   $('view-albums').hidden = true;
   emptyHint.hidden = true;
@@ -417,7 +508,11 @@ function renderView() {
   sortSelect.value = type;
   directionSelect.value = direction;
   directionSelect.disabled = type === 'manual'; // manual order has no direction
-  trackList.render(tracks, player.currentTrack?.id, type === 'manual' && kind !== 'author');
+  trackList.render(tracks, player.currentTrack?.id, type === 'manual' && kind !== 'author', selected);
+  if (selected) {
+    $('select-count').textContent = `✓ ${selected.size}`;
+    $('select-add').disabled = $('select-delete').disabled = !selected.size;
+  }
 
   if (kind === 'author') {
     const albums = albumStore.getAll().filter((a) => a.authorId === id);
@@ -432,6 +527,7 @@ function renderView() {
 
 // --- Navigation. History entries make the Android "back" button return ---
 function navigate(nextTab, view) {
+  selected = null;
   tab = nextTab;
   viewId = view;
   history.pushState({ tab, view }, '');
@@ -444,6 +540,7 @@ function openView(view) {
 window.addEventListener('popstate', (event) => {
   closeSheet();
   if (event.state?.player) return; // full player, handled by NowPlaying
+  selected = null;
   tab = event.state?.tab ?? 'home';
   viewId = event.state?.view ?? null;
   renderAll();

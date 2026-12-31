@@ -5,26 +5,42 @@ import { enableDragReorder } from './dragReorder.js';
  * Renders the queue as rows with thumbnails. Uses event delegation,
  * so re-rendering does not require re-attaching listeners.
  */
-export function createTrackList(listEl, { onPlay, onMenu, onReorder }) {
+export function createTrackList(listEl, { onPlay, onMenu, onReorder, onToggle }) {
   const drag = enableDragReorder(listEl, { onDrop: onReorder });
 
   listEl.addEventListener('click', (event) => {
     const item = event.target.closest('li');
     if (!item || event.target.closest('.handle')) return;
 
-    if (event.target.closest('.more')) onMenu(item.dataset.id);
+    if (listEl.classList.contains('selecting')) onToggle(item.dataset.id);
+    else if (event.target.closest('.more')) onMenu(item.dataset.id);
     else onPlay(Number(item.dataset.index));
   });
 
   return {
-    render(tracks, currentId, isDraggable) {
+    /** selected: a Set of ids in selection mode, otherwise null. */
+    render(tracks, currentId, isDraggable, selected = null) {
       if (drag.isDragging()) return; // do not rebuild rows under the finger
-      const items = tracks.map((track, index) =>
-        buildItem(track, index, track.id === currentId, isDraggable)
-      );
+      listEl.classList.toggle('selecting', Boolean(selected));
+      const items = tracks.map((track, index) => {
+        const item = buildItem(track, index, track.id === currentId, isDraggable && !selected);
+        if (selected) markSelectable(item, selected.has(track.id));
+        return item;
+      });
       listEl.replaceChildren(...items);
     },
   };
+}
+
+/** Replaces the handle / number with a check mark and hides "⋮". */
+function markSelectable(item, isSelected) {
+  const check = document.createElement('span');
+  check.className = 'number check';
+  check.textContent = isSelected ? '✓' : '';
+  item.firstElementChild.replaceWith(check);
+  item.querySelector('.more').remove();
+  item.classList.toggle('is-selected', isSelected);
+  item.querySelector('.track').setAttribute('aria-pressed', String(isSelected));
 }
 
 /** Small 16:9 thumbnail (no black bars, unlike hqdefault). */

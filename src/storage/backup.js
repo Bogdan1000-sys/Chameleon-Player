@@ -3,22 +3,64 @@ import { formatSort, parseSort } from '../models/sort.js';
 
 const APP_ID = 'flamich-player';
 
+function download(data, fileName) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  link.download = `${fileName}-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+const readSort = () => JSON.parse(localStorage.getItem(config.sortKey) ?? '{}');
+
 /** Saves the library and playlists to a JSON file. */
 export function exportBackup({ store, playlistStore, albumStore, authorStore }) {
-  const data = {
+  download({
     app: APP_ID,
     version: 1,
     tracks: store.getAll(), // array order is the manual order
     playlists: playlistStore.getAll(),
     albums: albumStore.getAll(),
     authors: authorStore.getAll(),
-    sort: JSON.parse(localStorage.getItem(config.sortKey) ?? '{}'),
-  };
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-  link.download = `player-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    sort: readSort(),
+  }, 'player-backup');
+}
+
+/**
+ * Saves one playlist, album or author with everything it needs: tracks, albums and authors.
+ * `catalogTracks` are tracks with album and author data applied.
+ */
+export function exportEntity({ store, playlistStore, albumStore, authorStore }, catalogTracks, type, id) {
+  const source = { playlist: playlistStore, album: albumStore, author: authorStore }[type];
+  const entity = source.getAll().find((item) => item.id === id);
+
+  const ids = new Set(type === 'author'
+    ? catalogTracks.filter((t) => t.authorId === id).map((t) => t.id)
+    : entity.trackIds);
+  const tracks = store.getAll().filter((t) => ids.has(t.id));
+
+  // Other albums of these tracks are included partially: only the exported tracks
+  const albums = albumStore.getAll().flatMap((album) => {
+    if ((type === 'album' && album.id === id) || (type === 'author' && album.authorId === id)) return [album];
+    const trackIds = album.trackIds.filter((t) => ids.has(t));
+    return trackIds.length ? [{ ...album, trackIds, isPartial: true }] : [];
+  });
+  const authorIds = new Set([...tracks, ...albums].map((item) => item.authorId));
+  if (type === 'author') authorIds.add(id);
+
+  const viewId = type === 'playlist' ? id : `${type}:${id}`;
+  const sort = readSort();
+
+  download({
+    app: APP_ID,
+    version: 1,
+    isPartial: true,
+    tracks,
+    playlists: type === 'playlist' ? [entity] : [],
+    albums,
+    authors: authorStore.getAll().filter((a) => authorIds.has(a.id)),
+    sort: sort[viewId] ? { [viewId]: sort[viewId] } : {},
+  }, `player-${type}-${entity.name.replace(/[\\/:*?"<>|]+/g, ' ').trim()}`);
 }
 
 export const IMPORT_MODES = {
@@ -100,6 +142,13 @@ export function importBackup(data, mode, { store, playlistStore, albumStore, aut
     const old = current(store_);
     const source = incoming.filter((l) => hasId(l, 'name')).map(mapList);
     const result = merge(old, source, overwrite).items;
+    // A partially exported album must not lose the tracks that were not in the file
+    for (const list of source.filter((l) => l.isPartial)) {
+      const target = result.find((l) => l.id === list.id);
+      const before = old.find((l) => l.id === list.id)?.trackIds ?? [];
+      target.trackIds = [...new Set([...before, ...list.trackIds])];
+      delete target.isPartial;
+    }
     if (mode === 'add') {
       // Existing lists only get the new tracks appended
       for (const list of source) {
@@ -125,7 +174,7 @@ export function importBackup(data, mode, { store, playlistStore, albumStore, aut
 
   const fileOrder = data.tracks.map((t) => tracks.ids.get(t?.id)).filter(Boolean);
   const libraryTracks = tracks.items.map((t) => (t.authorId ? { ...t, authorId: authorId(t.authorId) } : t));
-  store.replaceAll(mode === 'add' ? libraryTracks : reorder(libraryTracks, fileOrder));
+  store.replaceAll(mode === 'add' || data.isPartial ? libraryTracks : reorder(libraryTracks, fileOrder));
   playlistStore.replaceAll(playlists);
   albumStore.replaceAll(albums.result);
   authorStore.replaceAll(authors.items);
